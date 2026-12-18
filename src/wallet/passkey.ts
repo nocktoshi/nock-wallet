@@ -9,6 +9,7 @@ import {
   createPrfCredential,
   evaluatePrf,
   evaluatePrfFor,
+  isActivationError,
 } from "../crypto/webauthn-prf.js";
 import { toBase64 } from "../crypto/webcrypto.js";
 import { wallet, WalletStore } from "./wallet.js";
@@ -20,18 +21,46 @@ const USER_NAME = "Nock Wallet";
 export const isPasskeySupported = isPrfCapable;
 
 const UNSUPPORTED =
-  "This passkey/browser doesn't support the WebAuthn PRF extension. Use Chrome or Edge on " +
-  "desktop/Android, a device with Touch ID/Windows Hello, or a FIDO2 security key.";
+  "This passkey can't unlock Nock Wallet. Try Touch ID, Face ID, Windows Hello, or a FIDO2 security key.";
 
-/** Register a new passkey and obtain its PRF output (two touches at setup). */
+const FINISH_TAP = "Passkey created. Tap the button again to finish securing it.";
+const START_OVER = "Passkey setup didn't finish. Tap again to create a new passkey.";
+
+/** Safari consumes the user gesture on create(), so a follow-up get() waits for another tap. */
+let pending: { credentialId: Uint8Array; label: string } | null = null;
+
+/** Register a new passkey and obtain its PRF output. Platform passkeys finish in one tap. */
 async function provision(label: string) {
-  const { credentialId, prfSupported } = await createPrfCredential({
-    rpName: RP_NAME,
-    userName: USER_NAME,
-  });
-  if (!prfSupported) throw new Error(UNSUPPORTED);
-  const prfOutput = await evaluatePrfFor(credentialId);
-  return { credentialId, prfOutput, label };
+  if (pending) {
+    try {
+      const prfOutput = await evaluatePrfFor(pending.credentialId);
+      const done = { credentialId: pending.credentialId, prfOutput, label: pending.label };
+      pending = null;
+      return done;
+    } catch (err) {
+      // A cancelled or rejected second tap must not stick. The next attempt
+      // creates a new passkey instead of retrying this credential forever.
+      pending = null;
+      if (isActivationError(err)) throw new Error(START_OVER, { cause: err });
+      throw err;
+    }
+  }
+
+  const created = await createPrfCredential({ rpName: RP_NAME, userName: USER_NAME });
+  if (created.prfOutput) {
+    return { credentialId: created.credentialId, prfOutput: created.prfOutput, label };
+  }
+  if (!created.prfSupported) throw new Error(UNSUPPORTED);
+  try {
+    const prfOutput = await evaluatePrfFor(created.credentialId);
+    return { credentialId: created.credentialId, prfOutput, label };
+  } catch (err) {
+    if (isActivationError(err)) {
+      pending = { credentialId: created.credentialId, label };
+      throw new Error(FINISH_TAP, { cause: err });
+    }
+    throw err;
+  }
 }
 
 /** Create a new wallet secured by a freshly-registered passkey. */

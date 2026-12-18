@@ -148,6 +148,6 @@ Plus the `nockchain#initialized` event and `on`/`off`. The wallet enforces stric
 
 - **Passwordless**: the vault DEK is wrapped only by passkey/YubiKey PRF outputs — there is no password to phish or brute-force. Private keys exist only in memory while unlocked, and only for the duration of a signing call; the encrypted vault lives in IndexedDB.
 - **A passkey/YubiKey is a touch-gated unlock method, not a signer** — Nockchain's Cheetah curve can't be signed on FIDO/PIV hardware, so signing always happens in JS after unlock.
-- **Requires WebAuthn PRF** — Chromium desktop/Android, or a platform authenticator (Touch ID / Windows Hello), or a FIDO2 security key. Enroll a **backup** passkey so a lost device doesn't lock you out.
+- **Requires WebAuthn PRF** — Safari 18+ (Touch ID, Face ID, iCloud Keychain), Chrome, Edge, Windows Hello, or a FIDO2 security key. Enroll a **backup** passkey so a lost device doesn't lock you out. A security key on Safari needs Safari 26.4 or newer.
 - The **recovery phrase is the only fallback** — keep it offline. With it you can restore on any device (and enroll a new passkey); without it and with all passkeys lost, the wallet is unrecoverable.
 - Not audited. Use at your own risk.

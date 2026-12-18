@@ -195,13 +195,12 @@ function PasskeyStep({ onBack, onCreate }: { onBack: () => void; onCreate: () =>
       subtitle="Nock Wallet is passwordless — protect it with a passkey or YubiKey."
     >
       <p className="muted">
-        You'll be prompted to create a passkey (Touch ID, Windows Hello, or a FIDO2 security key).
+        You'll be prompted to create a passkey (Touch ID, Face ID, Windows Hello, or a FIDO2 security key).
         Your recovery phrase stays your backup if you ever lose it.
       </p>
       {!supported && (
         <ErrorText>
-          This browser doesn't support passkeys with the PRF extension. Use Chrome or Edge on
-          desktop/Android, or a device with a platform authenticator.
+          This browser doesn't support passkeys. Use a current version of Safari, Chrome, or Edge.
         </ErrorText>
       )}
       <ErrorText>{error}</ErrorText>

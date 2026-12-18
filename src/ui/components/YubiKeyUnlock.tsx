@@ -15,7 +15,7 @@ export function PasskeyUnlock() {
   if (!isPasskeySupported()) {
     return (
       <ErrorText>
-        This browser can't use passkeys here. Open Nock Wallet in Chrome or Edge (desktop/Android), or
+        This browser can't use passkeys here. Open Nock Wallet in Safari, Chrome, or Edge, or
         restore from your recovery phrase below.
       </ErrorText>
     );

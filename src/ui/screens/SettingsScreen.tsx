@@ -196,7 +196,7 @@ function PasskeysSection() {
           {busy ? <Spinner label="Follow your browser prompt…" /> : "🔑 Add passkey / YubiKey"}
         </button>
       ) : (
-        <p className="muted">Adding a passkey needs WebAuthn PRF — use Chrome or Edge on desktop/Android.</p>
+        <p className="muted">Adding a passkey needs Safari, Chrome, or Edge.</p>
       )}
       <ErrorText>{error}</ErrorText>
     </div>
