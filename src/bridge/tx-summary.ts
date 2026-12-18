@@ -1,63 +1,107 @@
 /**
  * Decode a dApp-supplied NockchainTx into reviewable figures for the approval
- * popup, so the user isn't blind-signing. We surface what's reliably derivable
- * locally — total value leaving, per-output amounts, network fee, tx id — which
- * defeats silent drains (a large total is visible). rose-ts has no local
- * recipient-pkh extractor, so addresses are not shown; the popup says so.
+ * popup, so the user isn't blind-signing. Outputs that pay the address being
+ * spent are change. Anything else is value leaving the wallet. rose-ts has no
+ * local recipient-pkh extractor, so addresses are not shown.
  */
 import {
+  lockFromList,
+  lockRootHash,
   nockchainTxToRawTx,
   rawTxTotalFees,
   rawTxV1CalcId,
-  nockchainTxOutputs,
-  txEngineSettingsV1BythosDefault,
   type NockchainTx,
 } from "@nockchain/rose-ts";
+
+export interface TxOutputLine {
+  amountNicks: bigint;
+  /** "Change" returns to an address this transaction spends. "Payment" does not. */
+  label: string;
+}
 
 export interface TxSummary {
   txId: string | null;
   feeNicks: bigint | null;
-  outputs: { amountNicks: bigint }[];
-  totalOutNicks: bigint | null;
+  outputs: TxOutputLine[];
+  /** Value that does not come back to an input address, including the fee. */
+  leavingNicks: bigint | null;
+  /** Every output returns to an address the transaction spends. */
+  changeOnly: boolean;
   /** True when output notes decoded; false → show the "couldn't decode" warning. */
   decoded: boolean;
 }
 
-function noteAssets(n: unknown): bigint {
-  const direct = (n as { assets?: unknown }).assets;
-  if (direct != null) return BigInt(String(direct));
-  const v1 = (n as { note_version?: { v1?: { assets?: unknown } } }).note_version?.v1?.assets;
-  return v1 != null ? BigInt(String(v1)) : 0n;
+function seedLock(lockRoot: unknown): string | null {
+  if (typeof lockRoot === "string") return lockRoot;
+  try {
+    return lockRootHash(lockRoot as never);
+  } catch {
+    return null;
+  }
+}
+
+function inputLockRoots(raw: ReturnType<typeof nockchainTxToRawTx>): Set<string> {
+  const roots = new Set<string>();
+  for (const [, spend] of raw.spends) {
+    if (spend.tag !== 1) continue;
+    const proofRoot = spend.witness?.lock_merkle_proof?.proof?.root;
+    if (typeof proofRoot === "string" && proofRoot) roots.add(proofRoot);
+    const condition = spend.witness?.lock_merkle_proof?.spend_condition;
+    if (condition) {
+      try {
+        const list = Array.isArray(condition) ? condition : [condition];
+        roots.add(lockRootHash(lockFromList(list as never)));
+      } catch {
+        /* condition shape is not a lock we can hash */
+      }
+    }
+  }
+  return roots;
 }
 
 /** Best-effort, never throws — degrades to {decoded:false} on any failure. */
 export function summarizeTx(tx: NockchainTx): TxSummary {
   let txId: string | null = null;
   let feeNicks: bigint | null = null;
+  let outputs: TxOutputLine[] = [];
+  let decoded = false;
+  let changeOnly = false;
+
   try {
     const raw = nockchainTxToRawTx(tx);
     feeNicks = BigInt(String(rawTxTotalFees(raw)));
     txId = rawTxV1CalcId(raw);
+    const inputs = inputLockRoots(raw);
+    const lines: TxOutputLine[] = [];
+    for (const [, spend] of raw.spends) {
+      for (const seed of spend.seeds ?? []) {
+        const lock = seedLock(seed.lock_root);
+        const change = lock != null && inputs.has(lock);
+        lines.push({
+          amountNicks: BigInt(seed.gift),
+          label: change ? "Change" : "Payment",
+        });
+      }
+    }
+    outputs = lines;
+    decoded = true;
+    changeOnly = lines.length > 0 && lines.every((line) => line.label === "Change");
   } catch {
-    /* fee/id unavailable */
+    /* fee/outputs unavailable */
   }
 
-  let outputs: { amountNicks: bigint }[] = [];
-  let decoded = false;
-  try {
-    outputs = nockchainTxOutputs(tx, 0, txEngineSettingsV1BythosDefault()).map((n) => ({
-      amountNicks: noteAssets(n),
-    }));
-    decoded = true;
-  } catch {
-    /* outputs undecodable */
-  }
+  const payment = outputs
+    .filter((line) => line.label !== "Change")
+    .reduce((sum, line) => sum + line.amountNicks, 0n);
+  const leaving =
+    decoded && feeNicks != null ? payment + feeNicks : decoded ? payment : null;
 
   return {
     txId,
     feeNicks,
     outputs,
-    totalOutNicks: decoded ? outputs.reduce((s, o) => s + o.amountNicks, 0n) : null,
+    leavingNicks: leaving,
+    changeOnly,
     decoded,
   };
 }

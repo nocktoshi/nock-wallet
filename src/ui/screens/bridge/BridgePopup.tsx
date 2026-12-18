@@ -143,11 +143,11 @@ function TxSummaryView({ tx }: { tx?: NockchainTx }) {
         <>
           <div className="approval-tx-row">
             <span className="muted">Total leaving</span>
-            <strong>{formatNock(s.totalOutNicks ?? 0n, 6)} ℕOCK</strong>
+            <strong>{formatNock(s.leavingNicks ?? 0n, 6)} ℕOCK</strong>
           </div>
           {s.outputs.map((o, i) => (
             <div className="approval-tx-row" key={i}>
-              <span className="muted">Output #{i + 1}</span>
+              <span className="muted">{o.label}</span>
               <span>{formatNock(o.amountNicks, 6)} ℕOCK</span>
             </div>
           ))}
@@ -170,7 +170,9 @@ function TxSummaryView({ tx }: { tx?: NockchainTx }) {
         </div>
       )}
       <p className="muted approval-tx-note">
-        Recipient addresses aren't decoded in-wallet — verify the requesting site.
+        {s.changeOnly
+          ? "This payment stays in a note the transaction spends. The network fee is what leaves the wallet."
+          : "Recipient addresses aren't decoded in-wallet — verify the requesting site."}
       </p>
     </div>
   );
