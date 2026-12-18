@@ -36,6 +36,20 @@ export interface PendingRequest {
 
 type Reply = (resp: BridgeResponse) => void;
 
+/**
+ * dApps often send a transaction rebuilt from the raw protobuf. That form has
+ * the witness, but its display input list is empty, and `fromNockchainTx`
+ * rejects it as InvalidSpendCondition. The witness already carries the spend
+ * condition, so sign from the raw transaction instead.
+ */
+function signingBuilder(tx: NockchainTx): TxBuilder {
+  const settings = txEngineSettingsV1BythosDefault();
+  const inputs = tx.display?.inputs;
+  const listed = inputs && "inputs" in inputs && Array.isArray(inputs.inputs) ? inputs.inputs.length : 0;
+  if (listed > 0) return TxBuilder.fromNockchainTx(tx, settings);
+  return TxBuilder.fromRawTx(nockchainTxToRawTx(tx), settings);
+}
+
 export class BridgeHost {
   private queue: { req: PendingRequest; reply: Reply }[] = [];
   private listeners = new Set<() => void>();
@@ -142,7 +156,7 @@ export async function executeBridgeMethod(
     case "nock_signTx": {
       const tx = (params as { tx?: NockchainTx } | null)?.tx;
       if (!tx) throw new Error("signTx requires a transaction");
-      const builder = TxBuilder.fromNockchainTx(tx, txEngineSettingsV1BythosDefault());
+      const builder = signingBuilder(tx);
       await builder.sign(PrivateKey.fromBytes(ext.privateKey));
       return { tx: builder.build() };
     }
@@ -151,7 +165,7 @@ export async function executeBridgeMethod(
       const body = (Array.isArray(params) ? params[0] : params) as { rawTx?: unknown } | null;
       if (!body?.rawTx) throw new Error("signRawTx requires a raw transaction");
       const tx = rawTxV1ToNockchainTx(rawTxFromProtobuf(body.rawTx as never));
-      const builder = TxBuilder.fromNockchainTx(tx, txEngineSettingsV1BythosDefault());
+      const builder = signingBuilder(tx);
       await builder.sign(PrivateKey.fromBytes(ext.privateKey));
       return rawTxToProtobuf(nockchainTxToRawTx(builder.build()));
     }

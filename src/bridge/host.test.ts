@@ -1,7 +1,21 @@
 // @vitest-environment node
 import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach } from "vitest";
-import { verifySignature, type Signature } from "@nockchain/rose-ts";
+import {
+  hashU64,
+  lockFromList,
+  nockchainTxToRawTx,
+  pkhSingle,
+  rawTxFromProtobuf,
+  rawTxToProtobuf,
+  rawTxV1ToNockchainTx,
+  spendConditionNewPkh,
+  TxBuilder,
+  txEngineSettingsV1BythosDefault,
+  verifySignature,
+  type NockchainTx,
+  type Signature,
+} from "@nockchain/rose-ts";
 import { BridgeHost, executeBridgeMethod } from "./host.js";
 import type { BridgeResponse } from "./protocol.js";
 import { WalletStore } from "../wallet/wallet.js";
@@ -76,6 +90,47 @@ describe("executeBridgeMethod", () => {
     expect(typeof res.publicKey).toBe("string");
     const pub = w.getExtendedKey(w.getActiveAccount().index).publicKey;
     expect(verifySignature(pub, res.signature, message)).toBe(true);
+  });
+
+  it("signs a dApp transaction whose display inputs were dropped", async () => {
+    const w = await unlockedWallet();
+    const pkh = w.getActiveAccount().pkh;
+    const nicks = 65536n;
+    const note = {
+      version: 1 as const,
+      origin_page: 0,
+      name: { first: hashU64(1n), last: hashU64(2n) },
+      note_data: [] as [],
+      assets: String(600n * nicks),
+    };
+    const lock = {
+      lock: lockFromList([spendConditionNewPkh(pkhSingle(pkh))]),
+      lock_sp_index: 0,
+    };
+    const builder = new TxBuilder(txEngineSettingsV1BythosDefault());
+    builder.simpleSpend(
+      [note],
+      [lock],
+      "8s29XUK8Do7QWt2MHfPdd1gDSta6db4c3bQrxP1YdJNfXpL3WPzTT5",
+      String(500n * nicks) as never,
+      null,
+      pkh,
+      false
+    );
+    // The site converts through raw protobuf, which clears display inputs.
+    const wire = rawTxV1ToNockchainTx(
+      rawTxFromProtobuf(rawTxToProtobuf(nockchainTxToRawTx(builder.build())))
+    );
+    expect(wire.display.inputs.inputs).toEqual([]);
+
+    const signed = (await executeBridgeMethod("nock_signTx", { tx: wire }, w)) as {
+      tx: NockchainTx;
+    };
+    const raw = nockchainTxToRawTx(signed.tx);
+    const signatures = raw.spends.flatMap(([, spend]) =>
+      spend.tag === 1 ? spend.witness.pkh_signature : []
+    );
+    expect(signatures.length).toBeGreaterThan(0);
   });
 
   it("rejects malformed signMessage / signTx params and unknown methods", async () => {
