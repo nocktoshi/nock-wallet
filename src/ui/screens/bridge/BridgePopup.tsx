@@ -6,6 +6,7 @@ import {
   attachBridgeHost,
   executeBridgeMethod,
   describeRequest,
+  approvalTx,
   type PendingRequest,
 } from "../../../bridge/host.js";
 import { summarizeTx } from "../../../bridge/tx-summary.js";
@@ -109,10 +110,13 @@ function Approval({
     host.reject(req.id, "User rejected the request");
   }
 
+  const tx = approvalTx(req);
+  const signing = req.method === "nock_signTx" || req.method === "nock_signRawTx";
+
   return (
     <Screen title={title} subtitle={<OriginBadge origin={req.origin} />}>
-      {req.method === "nock_signTx" ? (
-        <TxSummaryView tx={(req.params as { tx?: NockchainTx } | null)?.tx} />
+      {signing ? (
+        <TxSummaryView tx={tx} />
       ) : (
         <div className="approval-detail mono-wrap">{detail || "—"}</div>
       )}

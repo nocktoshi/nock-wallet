@@ -12,6 +12,10 @@ import {
   signMessage,
   publicKeyToHex,
   publicKeyFromBeBytes,
+  nockchainTxToRawTx,
+  rawTxFromProtobuf,
+  rawTxToProtobuf,
+  rawTxV1ToNockchainTx,
   type NockchainTx,
 } from "@nockchain/rose-ts";
 import {
@@ -143,9 +147,36 @@ export async function executeBridgeMethod(
       return { tx: builder.build() };
     }
 
+    case "nock_signRawTx": {
+      const body = (Array.isArray(params) ? params[0] : params) as { rawTx?: unknown } | null;
+      if (!body?.rawTx) throw new Error("signRawTx requires a raw transaction");
+      const tx = rawTxV1ToNockchainTx(rawTxFromProtobuf(body.rawTx as never));
+      const builder = TxBuilder.fromNockchainTx(tx, txEngineSettingsV1BythosDefault());
+      await builder.sign(PrivateKey.fromBytes(ext.privateKey));
+      return rawTxToProtobuf(nockchainTxToRawTx(builder.build()));
+    }
+
     default:
       throw new Error(`Unsupported method: ${method}`);
   }
+}
+
+export function approvalTx(req: PendingRequest): NockchainTx | undefined {
+  if (req.method === "nock_signTx") {
+    return (req.params as { tx?: NockchainTx } | null)?.tx;
+  }
+  if (req.method === "nock_signRawTx") {
+    try {
+      const body = (Array.isArray(req.params) ? req.params[0] : req.params) as {
+        rawTx?: unknown;
+      } | null;
+      if (!body?.rawTx) return undefined;
+      return rawTxV1ToNockchainTx(rawTxFromProtobuf(body.rawTx as never));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /** Human-readable summary of a request for the approval UI. */
@@ -159,6 +190,7 @@ export function describeRequest(req: PendingRequest): { title: string; detail: s
         detail: String((req.params as { message?: unknown })?.message ?? ""),
       };
     case "nock_signTx":
+    case "nock_signRawTx":
       return { title: "Sign transaction", detail: "Approve a Nockchain transaction for signing." };
     default:
       return { title: req.method, detail: "" };

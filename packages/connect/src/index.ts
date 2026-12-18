@@ -133,10 +133,32 @@ export interface InstallOptions {
   walletUrl: string;
 }
 
+const NOCK_WALLET_RDNS = "io.nockwallet";
+const NOCK_WALLET_UUID = "6f1c2a40-9c3e-4b7a-8d2e-1a0b9c8d7e6f";
+
+function announce(provider: NockchainProvider): void {
+  const detail = Object.freeze({
+    info: Object.freeze({
+      uuid: NOCK_WALLET_UUID,
+      name: "Nock Wallet",
+      icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23111'/%3E%3C/svg%3E",
+      rdns: NOCK_WALLET_RDNS,
+    }),
+    provider,
+  });
+  window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+}
+
 /** Install the provider as `window.nockchain` and fire `nockchain#initialized`. */
 export function installNockchainProvider(opts: InstallOptions): NockchainProvider {
   const provider = new IrisWebProvider(opts.walletUrl);
-  (window as unknown as { nockchain?: NockchainProvider }).nockchain = provider;
+  const installed = (window as unknown as { nockchain?: NockchainProvider }).nockchain;
+  if (!installed || installed.provider === "rose-web") {
+    (window as unknown as { nockchain?: NockchainProvider }).nockchain = provider;
+  }
+  const announceThis = () => announce(provider);
+  window.addEventListener("eip6963:requestProvider", announceThis);
+  announceThis();
   window.dispatchEvent(new Event("nockchain#initialized"));
   return provider;
 }

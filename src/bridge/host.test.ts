@@ -82,6 +82,7 @@ describe("executeBridgeMethod", () => {
     const w = await unlockedWallet();
     await expect(executeBridgeMethod("nock_signMessage", {}, w)).rejects.toThrow();
     await expect(executeBridgeMethod("nock_signTx", {}, w)).rejects.toThrow();
+    await expect(executeBridgeMethod("nock_signRawTx", {}, w)).rejects.toThrow();
     await expect(
       executeBridgeMethod("bogus" as never, undefined, w)
     ).rejects.toThrow();

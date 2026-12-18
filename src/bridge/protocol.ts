@@ -1,7 +1,11 @@
 /** Wire protocol for the dApp ⇄ wallet-popup bridge (postMessage). Kept tiny and
  * dependency-free so the connector SDK can mirror it verbatim. */
 
-export type BridgeMethod = "nock_connect" | "nock_signTx" | "nock_signMessage";
+export type BridgeMethod =
+  | "nock_connect"
+  | "nock_signTx"
+  | "nock_signRawTx"
+  | "nock_signMessage";
 
 export interface BridgeReady {
   __roseBridge: 1;
@@ -42,5 +46,6 @@ export function newRequestId(): string {
 export const BRIDGE_METHODS: readonly BridgeMethod[] = [
   "nock_connect",
   "nock_signTx",
+  "nock_signRawTx",
   "nock_signMessage",
 ];
