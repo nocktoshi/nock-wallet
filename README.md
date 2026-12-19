@@ -10,6 +10,7 @@ A non-custodial **Nockchain web wallet** — create/import a wallet, send & rece
 - **Passwordless onboarding** — create a wallet (24-word phrase + backup verification) or import one, then secure it with a **passkey or YubiKey**. No password anywhere.
 - **Accounts** — multiple SLIP-10 accounts; rename, hide, switch; watch-only (view-only) accounts for external/Ledger-held addresses.
 - **Send / Receive** — coin selection + auto fee via `rose-ts` `TxBuilder.simpleSpend`, signed locally and broadcast over gRPC-web; receive screen with QR.
+- **Sige dual-stack (gated)** — Cheetah `%pkh` remains live. Pure `%2` LMS+SLH-DSA locks, persist-before-release LMS journal, and SLH restore/rotation are implemented behind activation flags. Mainnet `%2` receive/send stays off until consensus noun layout, `H_act`, and RPC support exist.
 - **Security** — AES-GCM envelope vault (a DEK encrypts the payload; each passkey/YubiKey wraps the DEK via WebAuthn **PRF**); unlock with any enrolled passkey; enroll backup keys; auto-lock; reveal recovery phrase behind a passkey tap. The recovery phrase is the only fallback.
 - **dApp bridge** — a hosted-wallet popup that other sites connect to via [`@rose-web/connect`](./packages/connect), injecting an Iris-compatible `window.nockchain` (`nock_connect` / `nock_signTx` / `nock_signMessage`).
 - **Price** — optional NOCK/USD display.
@@ -150,4 +151,5 @@ Plus the `nockchain#initialized` event and `on`/`off`. The wallet enforces stric
 - **A passkey/YubiKey is a touch-gated unlock method, not a signer** — Nockchain's Cheetah curve can't be signed on FIDO/PIV hardware, so signing always happens in JS after unlock.
 - **Requires WebAuthn PRF** — Safari 18+ (Touch ID, Face ID, iCloud Keychain), Chrome, Edge, Windows Hello, or a FIDO2 security key. Enroll a **backup** passkey so a lost device doesn't lock you out. A security key on Safari needs Safari 26.4 or newer.
 - The **recovery phrase is the only fallback** — keep it offline. With it you can restore on any device (and enroll a new passkey); without it and with all passkeys lost, the wallet is unrecoverable.
-- Not audited. Use at your own risk.
+- **Sige LMS** — routine post-quantum spends are bound to this browser profile’s journal. Importing a phrase, clearing site data, or opening the seed in another browser locks LMS; recovery uses SLH-DSA and a new phrase. Clearing site data does **not** burn NOCK if the phrase was backed up. LMS journals are never stored on a server.
+- Not audited. Use at your own risk. LMS safety depends on this browser profile’s storage. `@noble/post-quantum` is a prototype SLH backend (unaudited, not constant-time).

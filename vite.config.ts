@@ -80,9 +80,8 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: rpcProxy(),
     },
-    // rose-ts is symlinked (file: dep) and ships its own node_modules; dedupe the
-    // shared crypto libs so the symlink boundary resolves a single copy (avoids
-    // mixed @noble/hashes versions across rose-web and rose-ts).
+    // Dedupe shared crypto libs so rose-web and rose-ts resolve a single copy
+    // (avoids mixed @noble/hashes versions across the two packages).
     resolve: {
       // Keep @noble/hashes out of dedupe: rose-ts needs v2, viem needs v1 subpath exports.
       // Also keep @scure/bip39 out: rose-web + rose-ts use v2 (whose wordlist

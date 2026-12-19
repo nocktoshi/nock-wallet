@@ -66,7 +66,7 @@ async function provision(label: string) {
 /** Create a new wallet secured by a freshly-registered passkey. */
 export async function createWalletWithPasskey(
   mnemonic: string,
-  opts?: { autoLockMinutes?: number }
+  opts?: { autoLockMinutes?: number; origin?: "created" | "restored"; lmsHeight?: 5 | 10 }
 ): Promise<void> {
   if (!isPrfCapable()) throw new Error(UNSUPPORTED);
   await wallet.create(mnemonic, await provision("Passkey 1"), opts);

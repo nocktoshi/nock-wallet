@@ -43,7 +43,7 @@ function seedLock(lockRoot: unknown): string | null {
 function inputLockRoots(raw: ReturnType<typeof nockchainTxToRawTx>): Set<string> {
   const roots = new Set<string>();
   for (const [, spend] of raw.spends) {
-    if (spend.tag !== 1) continue;
+    if (spend.tag !== 1 && spend.tag !== 2) continue;
     const proofRoot = spend.witness?.lock_merkle_proof?.proof?.root;
     if (typeof proofRoot === "string" && proofRoot) roots.add(proofRoot);
     const condition = spend.witness?.lock_merkle_proof?.spend_condition;

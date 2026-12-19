@@ -1,7 +1,9 @@
 /**
- * Send pipeline (pure rose-ts): coin-select → TxBuilder.simpleSpend (auto fee) →
- * read fee/change for review → sign(PrivateKey) → RpcClient.sendTransaction →
- * poll transactionAccepted.
+ * Send pipeline (pure rose-ts): coin-select → TxBuilder (auto fee) →
+ * sign → RpcClient.sendTransaction → poll transactionAccepted.
+ *
+ * Dual-stack: Cheetah `%pkh` notes stay on Schnorr. After Sige activation,
+ * `%2` notes sign with LMS (journaled) or SLH-DSA if LMS is locked.
  */
 import {
   TxBuilder,
@@ -12,12 +14,24 @@ import {
   PrivateKey,
   nockchainTxToRawTx,
   rawTxV1CalcId,
+  hashSpendV1SigHash,
+  pqkMsg,
+  purePqkLockFromKeys,
+  isWitnessSpend,
+  slhVerify,
+  bytesToHex,
+  witnessWithPqkSignature,
   type Digest,
+  type LockRoot,
   type Nicks,
+  type PqSlot,
   type TxLock,
 } from "@nockchain/rose-ts";
 import { makeRpcClient } from "../rpc/client.js";
 import type { WalletNote } from "./balance.js";
+import { signLmsPersistBeforeRelease } from "../wallet/lms-journal.js";
+import { assertSigeBroadcastAllowed, sigeSpendEnabled } from "./sige.js";
+import { slhSignOffthread } from "./slh-sign.js";
 
 export interface PreparedSend {
   builder: TxBuilder;
@@ -27,54 +41,108 @@ export interface PreparedSend {
   fee: bigint;
   /** Change returned to sender (>= 0). */
   change: bigint;
+  scheme: "pkh" | "pqk";
+  pqBranch?: "lms" | "slh";
 }
 
 export interface SendInput {
   senderPkh: Digest;
-  recipientPkh: Digest;
+  recipientPkh?: Digest;
+  recipientLock?: LockRoot;
   amount: bigint;
   notes: WalletNote[];
   /** Explicit fee in nicks; omit/null for auto. */
   feeOverride?: bigint | null;
   memo?: string;
+  pqSlot?: PqSlot;
+  lmsLocked?: boolean;
 }
 
 function pkhLock(pkh: Digest): TxLock {
   return { lock: lockFromList([spendConditionNewPkh(pkhSingle(pkh))]), lock_sp_index: 0 };
 }
 
+function pqLock(slot: PqSlot, branch: "lms" | "slh"): TxLock {
+  const built = purePqkLockFromKeys(slot.lms.publicKey, slot.slh.publicKey);
+  return { lock: built.lock, lock_sp_index: branch === "lms" ? 0 : 1 };
+}
+
+function selectScheme(notes: WalletNote[], preferPq: boolean): "pkh" | "pqk" {
+  const pq = notes.filter((n) => n.scheme === "pqk");
+  const pkh = notes.filter((n) => n.scheme !== "pqk");
+  if (preferPq && pq.length > 0) return "pqk";
+  if (pkh.length > 0) return "pkh";
+  if (pq.length > 0) return "pqk";
+  throw new Error("No spendable notes");
+}
+
 /**
- * Build (unsigned) a spend, growing the input set largest-first until it covers
- * amount + fee. Returns the prepared builder plus fee/change for the review step.
+ * Build (unsigned) a spend, growing the input set largest-first (fewest inputs)
+ * until it covers amount + fee.
  */
 export function prepareSend(input: SendInput): PreparedSend {
-  const { senderPkh, recipientPkh, amount, notes, feeOverride, memo } = input;
+  const { senderPkh, amount, notes, feeOverride, memo } = input;
   if (amount <= 0n) throw new Error("Amount must be greater than zero");
   if (notes.length === 0) throw new Error("No spendable notes");
 
-  const lock = pkhLock(senderPkh);
+  const preferPq = Boolean(input.recipientLock) && sigeSpendEnabled();
+  const scheme = selectScheme(notes, preferPq);
+  const pool = notes.filter((n) => (n.scheme ?? "pkh") === scheme);
   const settings = txEngineSettingsV1BythosDefault();
+  const pqBranch: "lms" | "slh" | undefined =
+    scheme === "pqk" ? (input.lmsLocked ? "slh" : "lms") : undefined;
 
   const selected: WalletNote[] = [];
-  for (const n of notes) {
+  for (const n of pool) {
     selected.push(n);
     try {
       const builder = new TxBuilder(settings);
-      builder.simpleSpend(
-        selected.map((s) => s.note),
-        selected.map(() => lock),
-        recipientPkh,
-        String(amount) as Nicks,
-        feeOverride != null ? (String(feeOverride) as Nicks) : null,
-        senderPkh,
-        false,
-        memo ? { memo } : undefined
-      );
+      if (scheme === "pkh") {
+        if (!input.recipientPkh) {
+          throw new Error("Cheetah sends require a PKH recipient");
+        }
+        const lock = pkhLock(senderPkh);
+        builder.simpleSpend(
+          selected.map((s) => s.note),
+          selected.map(() => lock),
+          input.recipientPkh,
+          String(amount) as Nicks,
+          feeOverride != null ? (String(feeOverride) as Nicks) : null,
+          senderPkh,
+          false,
+          memo ? { memo } : undefined
+        );
+      } else {
+        if (!input.pqSlot) throw new Error("PQ send requires a derived slot");
+        if (!sigeSpendEnabled()) {
+          throw new Error("Sige PQ sends are gated until activation");
+        }
+        const recipientLock = input.recipientLock ?? input.pqSlot.lockRoot;
+        const lock = pqLock(input.pqSlot, pqBranch ?? "lms");
+        builder.simpleSpendToLock(
+          selected.map((s) => s.note),
+          selected.map(() => lock),
+          recipientLock,
+          String(amount) as Nicks,
+          feeOverride != null ? (String(feeOverride) as Nicks) : null,
+          input.pqSlot.lockRoot,
+          false,
+          memo ? { memo } : undefined
+        );
+      }
       const fee = BigInt(builder.calcFee());
       const inputsTotal = selected.reduce((s, x) => s + x.assets, 0n);
       const change = inputsTotal - amount - fee;
-      if (change < 0n) continue; // shouldn't happen (build would have thrown), but be safe
-      return { builder, inputs: [...selected], amount, fee, change };
+      if (change < 0n) continue;
+      return {
+        builder,
+        inputs: [...selected],
+        amount,
+        fee,
+        change,
+        scheme,
+        pqBranch,
+      };
     } catch (e) {
       if (e instanceof Error && /insufficient/i.test(e.message)) continue;
       throw e;
@@ -83,13 +151,56 @@ export function prepareSend(input: SendInput): PreparedSend {
   throw new Error("Insufficient balance to cover amount + network fee");
 }
 
+async function signPqBuilder(
+  builder: TxBuilder,
+  slot: PqSlot,
+  branch: "lms" | "slh"
+): Promise<void> {
+  for (const sb of builder.allSpends()) {
+    if (!isWitnessSpend(sb.spend)) continue;
+    if (branch === "lms") {
+      const msg = pqkMsg(hashSpendV1SigHash(sb.spend));
+      const { q } = await signLmsPersistBeforeRelease(
+        slot.lms,
+        slot.acct,
+        slot.idx,
+        msg
+      );
+      if (!sb.signPqk(slot, "lms", q)) throw new Error("LMS pqk sign failed");
+    } else {
+      if (!isWitnessSpend(sb.spend)) continue;
+      const msg = pqkMsg(hashSpendV1SigHash(sb.spend));
+      const sig = await slhSignOffthread(slot.slh.secretKey, msg);
+      if (!slhVerify(slot.slh.publicKey, sig, msg)) {
+        throw new Error("SLH self-verify failed");
+      }
+      sb.spend.witness = witnessWithPqkSignature(sb.spend.witness, [
+        slot.hSlh,
+        {
+          alg: "slh-sha",
+          pk: bytesToHex(slot.slh.publicKey),
+          sig: bytesToHex(sig),
+        },
+      ]);
+      sb.spend.tag = 2;
+    }
+  }
+}
+
 /** Sign the prepared spend and broadcast it. Returns the tx id (does not wait). */
 export async function signAndBroadcast(
   prepared: PreparedSend,
-  privateKeyBytes: Uint8Array
+  privateKeyBytes: Uint8Array,
+  pqSlot?: PqSlot
 ): Promise<string> {
   const { builder } = prepared;
-  await builder.sign(PrivateKey.fromBytes(privateKeyBytes));
+  if (prepared.scheme === "pqk") {
+    if (!pqSlot) throw new Error("PQ send requires a derived slot");
+    assertSigeBroadcastAllowed();
+    await signPqBuilder(builder, pqSlot, prepared.pqBranch ?? "lms");
+  } else {
+    await builder.sign(PrivateKey.fromBytes(privateKeyBytes));
+  }
   const tx = builder.build();
   const txId = rawTxV1CalcId(nockchainTxToRawTx(tx));
   await makeRpcClient().sendTransaction(tx);

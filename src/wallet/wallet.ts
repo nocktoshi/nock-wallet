@@ -27,7 +27,14 @@ import {
   toBase64,
 } from "../crypto/webcrypto.js";
 import { normalizeMnemonic, validateMnemonic } from "../crypto/mnemonic.js";
-import { deriveExtendedKey, pkhFromExtendedKey } from "../nock/address.js";
+import { deriveExtendedKey, derivePqAccount, pkhFromExtendedKey } from "../nock/address.js";
+import {
+  ensureJournalOnUnlock,
+  remainingLeaves,
+  writeCreatedJournal,
+  writeRestoredJournal,
+} from "./lms-journal.js";
+import type { LmsHeight, PqSlot } from "@nockchain/rose-ts";
 import {
   clearSessionWrapKey,
   clearStoredWallet,
@@ -44,6 +51,7 @@ import type {
   UnlockMethod,
   VaultPayload,
   WalletMeta,
+  WalletOrigin,
 } from "./types.js";
 
 const DEFAULT_AUTO_LOCK_MIN = 5;
@@ -62,6 +70,7 @@ function sessionStore(): Storage | null {
 interface DerivedKey {
   ext: ExtendedKey;
   pkh: string;
+  pq?: PqSlot;
 }
 
 export type WalletEvent = "unlocked" | "locked" | "changed";
@@ -97,16 +106,40 @@ export class WalletStore {
   async create(
     mnemonic: string,
     enrollment: PrfMaterial,
-    opts: { autoLockMinutes?: number } = {}
+    opts: {
+      autoLockMinutes?: number;
+      origin?: WalletOrigin;
+      lmsHeight?: LmsHeight;
+    } = {}
   ): Promise<void> {
     const norm = normalizeMnemonic(mnemonic);
     if (!validateMnemonic(norm)) throw new Error("Invalid recovery phrase");
 
+    const origin: WalletOrigin = opts.origin ?? "created";
+    const lmsHeight: LmsHeight = opts.lmsHeight ?? 10;
+    const lmsLocked = origin === "restored";
+
+    // Journal first: create enables LMS; import locks it before any receive UI.
+    if (origin === "created") await writeCreatedJournal();
+    else await writeRestoredJournal();
+
+    const pq = derivePqAccount(norm, 0, lmsHeight, 0);
     const payload: VaultPayload = {
-      v: 1,
+      v: 2,
       mnemonic: norm,
-      accounts: [{ index: 0, name: "Account 1" }],
+      accounts: [
+        {
+          index: 0,
+          name: "Account 1",
+          pqIdx: pq.idx,
+          lmsHeight,
+          lockRoot: pq.lockRoot,
+          firstName: pq.firstName,
+        },
+      ],
       activeIndex: 0,
+      origin,
+      lmsLocked,
     };
     const meta: WalletMeta = {
       v: 1,
@@ -120,10 +153,20 @@ export class WalletStore {
     this.emit("unlocked");
   }
 
+  /** Import any phrase: restore Cheetah, lock LMS, never resume LMS on this seed. */
+  async importMnemonic(
+    mnemonic: string,
+    enrollment: PrfMaterial,
+    opts: { autoLockMinutes?: number; lmsHeight?: LmsHeight } = {}
+  ): Promise<void> {
+    return this.create(mnemonic, enrollment, { ...opts, origin: "restored" });
+  }
+
   /** Unlock with a passkey PRF result; throws DecryptError on a non-match. */
   async unlockWithPrf(credentialId: Uint8Array, prfOutput: Uint8Array): Promise<void> {
     const stored = await this.requireStored();
     const { payload, dek } = await unlockWithPrf(credentialId, prfOutput, stored.vault);
+    await ensureJournalOnUnlock();
     this.setUnlocked(decodePayload(payload), stored.meta, dek, stored.vault);
     this.emit("unlocked");
   }
@@ -154,6 +197,7 @@ export class WalletStore {
         return false;
       }
       const payload = await decryptPayloadWithDek(dek, stored.vault);
+      await ensureJournalOnUnlock();
       this.setUnlocked(decodePayload(payload), stored.meta, dek, stored.vault);
       this.emit("unlocked");
       return true;
@@ -213,9 +257,15 @@ export class WalletStore {
     const p = this.requirePayload();
     const derived = p.accounts.filter((a) => !a.watchOnly);
     const nextIndex = derived.reduce((m, a) => Math.max(m, a.index), -1) + 1;
+    const height = (p.accounts[0]?.lmsHeight ?? 10) as LmsHeight;
+    const pq = derivePqAccount(p.mnemonic, nextIndex, height, 0);
     const meta: AccountMeta = {
       index: nextIndex,
       name: name?.trim() || `Account ${derived.length + 1}`,
+      pqIdx: pq.idx,
+      lmsHeight: height,
+      lockRoot: pq.lockRoot,
+      firstName: pq.firstName,
     };
     p.accounts.push(meta);
     p.activeIndex = nextIndex;
@@ -253,7 +303,34 @@ export class WalletStore {
     if (meta.watchOnly) {
       return { ...meta, pkh: (meta.pkh ?? "") as Digest, canSign: false };
     }
-    return { ...meta, pkh: this.deriveFor(meta.index).pkh as Digest, canSign: true };
+    const d = this.deriveFor(meta.index);
+    const payload = this.requirePayload();
+    return {
+      ...meta,
+      pkh: d.pkh as Digest,
+      canSign: true,
+      lockRoot: (meta.lockRoot ?? d.pq?.lockRoot) as Digest | undefined,
+      firstName: (meta.firstName ?? d.pq?.firstName) as Digest | undefined,
+      lmsLocked: payload.lmsLocked === true || payload.origin === "restored",
+    };
+  }
+
+  getPqSlot(index: number): PqSlot {
+    const meta = this.requirePayload().accounts.find((a) => a.index === index);
+    if (meta?.watchOnly) throw new Error("Watch-only account cannot sign");
+    const d = this.deriveFor(index);
+    if (!d.pq) throw new Error("PQ slot unavailable");
+    return d.pq;
+  }
+
+  async lmsLeavesRemaining(index: number): Promise<number> {
+    const slot = this.getPqSlot(index);
+    return remainingLeaves(slot.acct, slot.idx, slot.height);
+  }
+
+  isLmsLocked(): boolean {
+    const p = this.requirePayload();
+    return p.lmsLocked === true || p.origin === "restored";
   }
 
   async switchAccount(index: number): Promise<void> {
@@ -407,7 +484,10 @@ export class WalletStore {
     if (hit) return hit;
     const p = this.requirePayload();
     const ext = deriveExtendedKey(p.mnemonic, index);
-    const d: DerivedKey = { ext, pkh: pkhFromExtendedKey(ext) };
+    const meta = p.accounts.find((a) => a.index === index);
+    const height = (meta?.lmsHeight ?? 10) as LmsHeight;
+    const pq = derivePqAccount(p.mnemonic, index, height, meta?.pqIdx ?? 0);
+    const d: DerivedKey = { ext, pkh: pkhFromExtendedKey(ext), pq: pq.slot };
     this.derived.set(index, d);
     return d;
   }
@@ -469,7 +549,16 @@ function encodePayload(payload: VaultPayload): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(payload));
 }
 function decodePayload(bytes: Uint8Array): VaultPayload {
-  return JSON.parse(new TextDecoder().decode(bytes)) as VaultPayload;
+  const p = JSON.parse(new TextDecoder().decode(bytes)) as VaultPayload;
+  if (p.v === 1) {
+    return {
+      ...p,
+      v: 2,
+      origin: p.origin ?? "restored",
+      lmsLocked: true,
+    };
+  }
+  return p;
 }
 
 /** App-wide singleton wallet controller. */

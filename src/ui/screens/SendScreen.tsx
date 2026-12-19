@@ -13,6 +13,8 @@ import {
   Screen,
   Spinner,
 } from "../components/primitives.js";
+import { parsePqRecipient, sigeSpendEnabled } from "../../nock/sige.js";
+import type { Digest } from "@nockchain/rose-ts";
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{40,}$/;
 
@@ -21,7 +23,7 @@ type Stage = "form" | "review" | "submitting" | "result";
 export function SendScreen() {
   const { active, wallet } = useSession();
   const navigate = useNavigate();
-  const bal = useBalance(active?.pkh, 0);
+  const bal = useBalance(active?.pkh, 0, active?.firstName);
 
   const [stage, setStage] = useState<Stage>("form");
   const [recipient, setRecipient] = useState("");
@@ -48,7 +50,17 @@ export function SendScreen() {
   function review() {
     setError("");
     const to = recipient.trim();
-    if (!BASE58_RE.test(to)) return setError("Enter a valid Nockchain address (base58 PKH).");
+    const pqRoot = parsePqRecipient(to);
+    if (!pqRoot && !BASE58_RE.test(to)) {
+      return setError(
+        sigeSpendEnabled()
+          ? "Enter a Cheetah PKH or a Sige recipient (`pq:` + lock root)."
+          : "Enter a valid Nockchain address (base58 PKH)."
+      );
+    }
+    if (pqRoot && !sigeSpendEnabled()) {
+      return setError("Sige receives are gated until activation.");
+    }
     let amount: bigint;
     try {
       amount = parseNockToNicks(amountStr);
@@ -58,12 +70,18 @@ export function SendScreen() {
     if (amount <= 0n) return setError("Amount must be greater than zero.");
     if (bal.loading) return setError("Still loading balance — try again in a moment.");
     try {
+      const slot = pqRoot || bal.notes.some((n) => n.scheme === "pqk")
+        ? wallet.getPqSlot(active!.index)
+        : undefined;
       const p = prepareSend({
         senderPkh: active!.pkh,
-        recipientPkh: to,
+        recipientPkh: pqRoot ? undefined : (to as Digest),
+        recipientLock: pqRoot ? (pqRoot as Digest) : undefined,
         amount,
         notes: bal.notes,
         memo: memo.trim() || undefined,
+        pqSlot: slot,
+        lmsLocked: active!.lmsLocked || wallet.isLmsLocked(),
       });
       setPrepared(p);
       setStage("review");
@@ -79,7 +97,9 @@ export function SendScreen() {
     try {
       const ext = wallet.getExtendedKey(active!.index);
       if (!ext.privateKey) throw new Error("This account can't sign (no private key).");
-      const txId = await signAndBroadcast(prepared, ext.privateKey);
+      const slot =
+        prepared.scheme === "pqk" ? wallet.getPqSlot(active!.index) : undefined;
+      const txId = await signAndBroadcast(prepared, ext.privateKey, slot);
       const pkh = active!.pkh;
       recordPending(pkh, {
         txId,
@@ -90,7 +110,6 @@ export function SendScreen() {
       });
       setResult({ txId });
       setStage("result");
-      // Confirm in the background; Home's history reflects pending → confirmed.
       void waitTxAccepted(txId).then((ok) => {
         if (ok) setTxStatus(pkh, txId, "confirmed");
       });
@@ -127,6 +146,10 @@ export function SendScreen() {
           <Row label="Change">{formatNock(p.change)} NOCK</Row>
           <Row label="Total">{formatNock(p.amount + p.fee)} NOCK</Row>
           <Row label="Inputs">{p.inputs.length} note(s)</Row>
+          <Row label="Scheme">{p.scheme === "pqk" ? `Sige %2 (${p.pqBranch})` : "Cheetah %pkh"}</Row>
+          {p.scheme === "pqk" && (
+            <Row label="LMS leaves">{p.inputs.length} consumed if LMS</Row>
+          )}
           {memo.trim() && <Row label="Memo">{memo.trim()}</Row>}
         </dl>
         <ErrorText>{error}</ErrorText>
@@ -142,7 +165,6 @@ export function SendScreen() {
     );
   }
 
-  // stage === "form"
   return (
     <Screen
       title="Send NOCK"
@@ -154,7 +176,11 @@ export function SendScreen() {
           <input
             value={recipient}
             autoFocus
-            placeholder="base58 PKH address"
+            placeholder={
+              sigeSpendEnabled()
+                ? "base58 PKH or pq:<lock root>"
+                : "base58 PKH address"
+            }
             onChange={(e) => setRecipient(e.target.value)}
           />
         </Field>
@@ -169,6 +195,12 @@ export function SendScreen() {
         <Field label="Memo (optional)">
           <input value={memo} placeholder="note to recipient" onChange={(e) => setMemo(e.target.value)} />
         </Field>
+        {active.lmsLocked && sigeSpendEnabled() && (
+          <p className="muted">
+            LMS is locked. PQ sends will use SLH-DSA (larger fees) and this seed
+            should be rotated.
+          </p>
+        )}
       </div>
       <ErrorText>{error}</ErrorText>
       <button className="primary" onClick={review} disabled={!recipient.trim() || !amountStr.trim()}>

@@ -12,7 +12,7 @@ import { PlusIcon } from "../components/icons.js";
 export function HomeScreen() {
   const { active, accounts, wallet } = useSession();
   const navigate = useNavigate();
-  const bal = useBalance(active?.pkh);
+  const bal = useBalance(active?.pkh, 15_000, active?.firstName);
   const nockUsd = useNockUsd();
   const history = useTxHistory(active?.pkh);
   const swaps = useSwapsInProgress(active?.canSign ? active.pkh : undefined);
@@ -68,6 +68,9 @@ export function HomeScreen() {
         <button className="addr-chip" onClick={() => copy(active.pkh)} title="Copy address">
           {copied ? "Copied ✓" : shortMiddle(active.pkh, 10, 8)}
         </button>
+        {active.lmsLocked && (
+          <div className="muted">LMS locked — restore/import; PQ spends use SLH-DSA</div>
+        )}
         {active.watchOnly && <div className="watch-badge">👁 Watch-only</div>}
         {bal.error && <div className="error-text">{bal.error}</div>}
       </div>

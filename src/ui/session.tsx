@@ -18,7 +18,10 @@ interface SessionValue {
   accounts: UnlockedAccount[];
   active: UnlockedAccount | null;
   wallet: WalletStore;
-  createWallet: (mnemonic: string, opts?: { autoLockMinutes?: number }) => Promise<void>;
+  createWallet: (
+    mnemonic: string,
+    opts?: { autoLockMinutes?: number; origin?: "created" | "restored"; lmsHeight?: 5 | 10 }
+  ) => Promise<void>;
   unlock: () => Promise<void>;
   lock: () => void;
   reset: () => Promise<void>;

@@ -1,3 +1,4 @@
+// Swaps stay on Cheetah PKH+hax / PKH+tim HTLCs until Sige specifies a PQ HTLC layout.
 import { Digest, lockFromList, nockchainTxToRawTx, noteDataEmpty, noteHash, pkhSingle, rawTxTotalFees, rawTxV1Outputs, SpendBuilder, spendConditionNewPkh, TxBuilder, txEngineSettingsV1BythosDefault } from '@nockchain/rose-ts'
 import {
   htlcLockRootDigest,

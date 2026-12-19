@@ -31,6 +31,14 @@ describe("WalletStore lifecycle (passwordless)", () => {
     expect(await WalletStore.isInitialized()).toBe(true);
     expect(w.getActiveAccount().name).toBe("Account 1");
     expect(w.getActiveAccount().pkh).toMatch(/^[1-9A-HJ-NP-Za-km-z]+$/);
+    expect(w.getActiveAccount().lockRoot).toMatch(/^[1-9A-HJ-NP-Za-km-z]+$/);
+    expect(w.isLmsLocked()).toBe(false);
+  });
+
+  it("import locks LMS and marks origin restored", async () => {
+    const w = new WalletStore();
+    await w.importMnemonic(FIXED, KEY, NO_AUTOLOCK);
+    expect(w.isLmsLocked()).toBe(true);
   });
 
   it("rejects an invalid mnemonic", async () => {

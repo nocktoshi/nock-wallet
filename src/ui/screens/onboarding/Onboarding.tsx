@@ -7,19 +7,27 @@ import {
 } from "../../../crypto/mnemonic.js";
 import { CopyButton, ErrorText, Field, Screen, Spinner } from "../../components/primitives.js";
 import { isPasskeySupported } from "../../../wallet/passkey.js";
+import { sigeSpendEnabled } from "../../../nock/sige.js";
+import { estimateSlhSweepFeeNicks } from "../../../nock/migrate.js";
+import { sweepImportedSeed } from "../../../nock/rotate.js";
+import { wallet } from "../../../wallet/wallet.js";
 
-type Step = "start" | "create" | "verify" | "import" | "secure";
+type Step = "start" | "create" | "verify" | "import" | "rotate" | "rotate-verify" | "secure";
 
 export function Onboarding() {
   const { createWallet } = useSession();
   const [step, setStep] = useState<Step>("start");
   const [mnemonic, setMnemonic] = useState("");
+  const [imported, setImported] = useState("");
   const [importText, setImportText] = useState("");
   const [error, setError] = useState("");
+  const [origin, setOrigin] = useState<"created" | "restored">("created");
+  const [lmsHeight, setLmsHeight] = useState<5 | 10>(10);
 
   function startCreate() {
     setError("");
     setMnemonic(generateMnemonic());
+    setOrigin("created");
     setStep("create");
   }
 
@@ -30,6 +38,13 @@ export function Onboarding() {
       return;
     }
     setError("");
+    setImported(norm);
+    setOrigin("restored");
+    if (sigeSpendEnabled()) {
+      setMnemonic(generateMnemonic());
+      setStep("rotate");
+      return;
+    }
     setMnemonic(norm);
     setStep("secure");
   }
@@ -44,6 +59,16 @@ export function Onboarding() {
           <button className="big" onClick={() => setStep("import")}>
             Import recovery phrase
           </button>
+          <label className="muted">
+            LMS height{" "}
+            <select
+              value={lmsHeight}
+              onChange={(e) => setLmsHeight(Number(e.target.value) === 5 ? 5 : 10)}
+            >
+              <option value={10}>H10 (1024 leaves, default)</option>
+              <option value={5}>H5 (32 leaves, advanced)</option>
+            </select>
+          </label>
         </div>
       </Screen>
     );
@@ -76,6 +101,38 @@ export function Onboarding() {
     );
   }
 
+  if (step === "rotate") {
+    return (
+      <Screen
+        title="New recovery phrase"
+        subtitle="This phrase was imported, so LMS spend-state cannot be trusted. Write down this new phrase. After Sige activation the wallet will SLH-sweep funds to it."
+      >
+        <WordGrid mnemonic={mnemonic} />
+        <p className="muted">
+          Estimated SLH recovery fee ≈ {estimateSlhSweepFeeNicks(1).toString()} nicks
+          per input before chain fees. Clearing site data does not burn NOCK if you
+          still have a phrase.
+        </p>
+        <div className="row gap">
+          <CopyButton text={mnemonic} label="Copy phrase" />
+          <button className="primary" onClick={() => setStep("rotate-verify")}>
+            I've saved it →
+          </button>
+        </div>
+      </Screen>
+    );
+  }
+
+  if (step === "rotate-verify") {
+    return (
+      <VerifyStep
+        mnemonic={mnemonic}
+        onBack={() => setStep("rotate")}
+        onVerified={() => setStep("secure")}
+      />
+    );
+  }
+
   if (step === "import") {
     return (
       <Screen title="Import wallet" subtitle="Enter your 12 or 24-word recovery phrase.">
@@ -101,8 +158,24 @@ export function Onboarding() {
   // step === "secure"
   return (
     <PasskeyStep
-      onBack={() => setStep(importText ? "import" : "create")}
-      onCreate={() => createWallet(mnemonic)}
+      onBack={() =>
+        setStep(origin === "restored" && sigeSpendEnabled() ? "rotate-verify" : importText ? "import" : "create")
+      }
+      onCreate={async () => {
+        const liveOrigin =
+          origin === "restored" && !sigeSpendEnabled() ? "restored" : "created";
+        await createWallet(mnemonic, { origin: liveOrigin, lmsHeight });
+        if (imported && sigeSpendEnabled()) {
+          const dest = wallet.getActiveAccount().lockRoot;
+          if (dest) {
+            await sweepImportedSeed({
+              importedMnemonic: imported,
+              destLockRoot: dest,
+              lmsHeight,
+            });
+          }
+        }
+      }}
     />
   );
 }

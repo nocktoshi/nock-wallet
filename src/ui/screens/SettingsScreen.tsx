@@ -6,6 +6,8 @@ import { RPC_PRESETS, getRpcId, setRpcId } from "../../rpc/client.js";
 import { isPasskeySupported, enrollPasskey, verifyPasskey } from "../../wallet/passkey.js";
 import { CopyButton, ErrorText, Field, Screen, Spinner } from "../components/primitives.js";
 import { shortMiddle } from "../format.js";
+import { sigeSpendEnabled } from "../../nock/sige.js";
+import { planSweep, sweepLegacyToPq } from "../../nock/migrate.js";
 
 export function SettingsScreen() {
   const { wallet, lock, reset } = useSession();
@@ -70,6 +72,9 @@ export function SettingsScreen() {
         <RevealPhraseSection />
 
         <hr className="sep" />
+        <SweepSection />
+
+        <hr className="sep" />
         <WatchAccountSection />
 
         <hr className="sep" />
@@ -81,6 +86,59 @@ export function SettingsScreen() {
         </div>
       </div>
     </Screen>
+  );
+}
+
+function SweepSection() {
+  const { active, wallet } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  async function sweep() {
+    if (!active?.canSign || !active.lockRoot) return;
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      if (!sigeSpendEnabled()) {
+        throw new Error("Sige sweep is gated until activation.");
+      }
+      const ext = wallet.getExtendedKey(active.index);
+      if (!ext.privateKey) throw new Error("No signing key");
+      const plan = await planSweep(active.pkh, active.firstName);
+      if (plan.legacyNotes.length === 0) {
+        setMsg("No legacy Cheetah notes to sweep.");
+        return;
+      }
+      const tx = await sweepLegacyToPq({
+        senderPkh: active.pkh,
+        privateKey: ext.privateKey,
+        notes: plan.legacyNotes,
+        destLockRoot: active.lockRoot,
+      });
+      setMsg(tx ? `Sweep broadcast: ${tx}` : "Nothing to sweep.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="field-label">Legacy → Sige sweep</div>
+      <p className="muted">
+        Moves Cheetah `%pkh` notes to this account&apos;s `%2` lock. Swaps stay on
+        Cheetah until a PQ HTLC layout exists. This wallet is not audited; LMS
+        safety depends on this browser profile&apos;s storage.
+      </p>
+      <button onClick={() => void sweep()} disabled={busy || !active?.canSign}>
+        {busy ? "Sweeping…" : "Sweep legacy notes to Sige lock"}
+      </button>
+      {msg && <p className="muted">{msg}</p>}
+      <ErrorText>{err}</ErrorText>
+    </div>
   );
 }
 

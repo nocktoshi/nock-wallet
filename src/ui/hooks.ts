@@ -20,7 +20,11 @@ export interface BalanceState {
 }
 
 /** Fetch + poll the balance for a PKH. Re-fetches when `pkh` changes. */
-export function useBalance(pkh: Digest | undefined, pollMs = 15_000): BalanceState {
+export function useBalance(
+  pkh: Digest | undefined,
+  pollMs = 15_000,
+  pqFirstName?: Digest
+): BalanceState {
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0n);
   const [notes, setNotes] = useState<WalletNote[]>([]);
@@ -38,14 +42,14 @@ export function useBalance(pkh: Digest | undefined, pollMs = 15_000): BalanceSta
     setNotes([]);
     setBlockId(undefined);
     setError("");
-  }, [pkh]);
+  }, [pkh, pqFirstName]);
 
   useEffect(() => {
     if (!pkh) return;
     let alive = true;
     setLoading(true);
     setError("");
-    fetchBalance(pkh)
+    fetchBalance(pkh, pqFirstName)
       .then((r) => {
         if (!alive) return;
         setTotal(r.total);
@@ -57,7 +61,7 @@ export function useBalance(pkh: Digest | undefined, pollMs = 15_000): BalanceSta
     return () => {
       alive = false;
     };
-  }, [pkh, nonce]);
+  }, [pkh, pqFirstName, nonce]);
 
   useEffect(() => {
     if (!pkh || pollMs <= 0) return;

@@ -25,6 +25,13 @@ import {
   type BridgeResponse,
 } from "./protocol.js";
 import type { WalletStore } from "../wallet/wallet.js";
+import {
+  hashSpendV1SigHash,
+  isWitnessSpend,
+  pqkMsg,
+} from "@nockchain/rose-ts";
+import { signLmsPersistBeforeRelease } from "../wallet/lms-journal.js";
+import { sigeSpendEnabled } from "../nock/sige.js";
 
 export interface PendingRequest {
   id: string;
@@ -129,6 +136,51 @@ export function attachBridgeHost(host: BridgeHost, win: Window = window): () => 
   return () => win.removeEventListener("message", onMessage);
 }
 
+async function signDetected(
+  builder: TxBuilder,
+  wallet: WalletStore,
+  privateKey: Uint8Array
+): Promise<void> {
+  const spends = builder.allSpends();
+  const pq = spends.some(
+    (sb) =>
+      isWitnessSpend(sb.spend) &&
+      sb.spend.witness.lock_merkle_proof.spend_condition.some((p) => p.tag === "pqk")
+  );
+  const pkh = spends.some(
+    (sb) =>
+      isWitnessSpend(sb.spend) &&
+      sb.spend.witness.lock_merkle_proof.spend_condition.some((p) => p.tag === "pkh")
+  );
+  if (pq && pkh) {
+    throw new Error("Refusing mixed %pkh and %pqk inputs in one signature request");
+  }
+  if (pq) {
+    if (!sigeSpendEnabled()) {
+      throw new Error("Sige %pqk signing is gated until activation");
+    }
+    const slot = wallet.getPqSlot(wallet.getActiveAccount().index);
+    const branch = wallet.isLmsLocked() ? "slh" : "lms";
+    for (const sb of spends) {
+      if (!isWitnessSpend(sb.spend)) continue;
+      if (branch === "lms") {
+        const msg = pqkMsg(hashSpendV1SigHash(sb.spend));
+        const { q } = await signLmsPersistBeforeRelease(
+          slot.lms,
+          slot.acct,
+          slot.idx,
+          msg
+        );
+        if (!sb.signPqk(slot, "lms", q)) throw new Error("LMS pqk sign failed");
+      } else if (!sb.signPqk(slot, "slh")) {
+        throw new Error("SLH pqk sign failed");
+      }
+    }
+    return;
+  }
+  await builder.sign(PrivateKey.fromBytes(privateKey));
+}
+
 /** Perform an approved request with the unlocked wallet. */
 export async function executeBridgeMethod(
   method: BridgeMethod,
@@ -141,7 +193,14 @@ export async function executeBridgeMethod(
 
   switch (method) {
     case "nock_connect":
-      return { pkh: active.pkh, address: active.pkh };
+      return {
+        pkh: active.pkh,
+        address: active.pkh,
+        scheme: "cheetah-pkh",
+        lockRoot: active.lockRoot,
+        firstName: active.firstName,
+        providerVersion: 2,
+      };
 
     case "nock_signMessage": {
       const message = (params as { message?: unknown } | null)?.message;
@@ -157,7 +216,7 @@ export async function executeBridgeMethod(
       const tx = (params as { tx?: NockchainTx } | null)?.tx;
       if (!tx) throw new Error("signTx requires a transaction");
       const builder = signingBuilder(tx);
-      await builder.sign(PrivateKey.fromBytes(ext.privateKey));
+      await signDetected(builder, wallet, ext.privateKey);
       return { tx: builder.build() };
     }
 
@@ -166,7 +225,7 @@ export async function executeBridgeMethod(
       if (!body?.rawTx) throw new Error("signRawTx requires a raw transaction");
       const tx = rawTxV1ToNockchainTx(rawTxFromProtobuf(body.rawTx as never));
       const builder = signingBuilder(tx);
-      await builder.sign(PrivateKey.fromBytes(ext.privateKey));
+      await signDetected(builder, wallet, ext.privateKey);
       return rawTxToProtobuf(nockchainTxToRawTx(builder.build()));
     }
 
@@ -205,7 +264,11 @@ export function describeRequest(req: PendingRequest): { title: string; detail: s
       };
     case "nock_signTx":
     case "nock_signRawTx":
-      return { title: "Sign transaction", detail: "Approve a Nockchain transaction for signing." };
+      return {
+        title: "Sign transaction",
+        detail:
+          "Approve a Nockchain transaction. The wallet signs %pkh with Cheetah and %pqk with LMS or SLH-DSA. Each PQ input consumes one LMS leaf.",
+      };
     default:
       return { title: req.method, detail: "" };
   }

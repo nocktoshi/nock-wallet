@@ -4,7 +4,29 @@ import { getTxHistory, recordPending, setTxStatus, subscribeTxHistory } from "./
 
 const PKH = "3zxKWhhd8HY9pT2ZCZNUSEz2XWwSk15P2sD3atnnnxRtHa2Ta1H4jRy";
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  if (typeof localStorage === "undefined" || typeof localStorage.clear !== "function") {
+    const mem = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        clear: () => mem.clear(),
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          mem.set(k, v);
+        },
+        removeItem: (k: string) => {
+          mem.delete(k);
+        },
+        key: (i: number) => [...mem.keys()][i] ?? null,
+        get length() {
+          return mem.size;
+        },
+      },
+    });
+  }
+  localStorage.clear();
+});
 
 describe("tx history", () => {
   it("records pending sends newest-first", () => {
