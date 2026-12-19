@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../session.js";
-import { useBalance } from "../hooks.js";
+import { useBalance, useLmsStatefulRemaining } from "../hooks.js";
 import { formatNock, parseNockToNicks } from "../../nock/units.js";
 import { prepareSend, signAndBroadcast, waitTxAccepted, type PreparedSend } from "../../nock/send.js";
 import { recordPending, setTxStatus } from "../../wallet/history.js";
@@ -15,6 +15,7 @@ import {
 } from "../components/primitives.js";
 import { parsePqRecipient, sigeSpendEnabled } from "../../nock/sige.js";
 import type { Digest } from "@nockchain/rose-ts";
+import { LmsBudgetWarning } from "../components/LmsBudgetWarning.js";
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{40,}$/;
 
@@ -24,6 +25,11 @@ export function SendScreen() {
   const { active, wallet } = useSession();
   const navigate = useNavigate();
   const bal = useBalance(active?.pkh, 0, active?.firstName);
+  const lmsRemaining = useLmsStatefulRemaining(
+    wallet,
+    active?.index,
+    Boolean(active?.canSign)
+  );
 
   const [stage, setStage] = useState<Stage>("form");
   const [recipient, setRecipient] = useState("");
@@ -69,6 +75,9 @@ export function SendScreen() {
     }
     if (amount <= 0n) return setError("Amount must be greater than zero.");
     if (bal.loading) return setError("Still loading balance — try again in a moment.");
+    if (sigeSpendEnabled() && lmsRemaining == null) {
+      return setError("Still loading LMS budget — try again in a moment.");
+    }
     try {
       const slot = pqRoot || bal.notes.some((n) => n.scheme === "pqk")
         ? wallet.getPqSlot(active!.index)
@@ -82,6 +91,7 @@ export function SendScreen() {
         memo: memo.trim() || undefined,
         pqSlot: slot,
         lmsLocked: active!.lmsLocked || wallet.isLmsLocked(),
+        lmsStatefulRemaining: lmsRemaining ?? undefined,
       });
       setPrepared(p);
       setStage("review");
@@ -147,11 +157,22 @@ export function SendScreen() {
           <Row label="Total">{formatNock(p.amount + p.fee)} NOCK</Row>
           <Row label="Inputs">{p.inputs.length} note(s)</Row>
           <Row label="Scheme">{p.scheme === "pqk" ? `Sige %2 (${p.pqBranch})` : "Cheetah %pkh"}</Row>
-          {p.scheme === "pqk" && (
-            <Row label="LMS leaves">{p.inputs.length} consumed if LMS</Row>
+          {p.scheme === "pqk" && p.pqBranch === "lms" && (
+            <Row label="LMS leaves">{p.inputs.length} consumed</Row>
+          )}
+          {p.scheme === "pqk" && p.pqBranch === "slh" && (
+            <Row label="Signature">SLH-DSA</Row>
           )}
           {memo.trim() && <Row label="Memo">{memo.trim()}</Row>}
         </dl>
+        <LmsBudgetWarning
+          locked={active.lmsLocked}
+          exhausted={
+            sigeSpendEnabled() &&
+            !active.lmsLocked &&
+            (lmsRemaining === 0 || p.pqBranch === "slh")
+          }
+        />
         <ErrorText>{error}</ErrorText>
         <div className="row gap">
           <button onClick={() => setStage("form")} disabled={busy}>
@@ -195,12 +216,10 @@ export function SendScreen() {
         <Field label="Memo (optional)">
           <input value={memo} placeholder="note to recipient" onChange={(e) => setMemo(e.target.value)} />
         </Field>
-        {active.lmsLocked && sigeSpendEnabled() && (
-          <p className="muted">
-            LMS is locked. PQ sends will use SLH-DSA (larger fees) and this seed
-            should be rotated.
-          </p>
-        )}
+        <LmsBudgetWarning
+          locked={active.lmsLocked}
+          exhausted={sigeSpendEnabled() && !active.lmsLocked && lmsRemaining === 0}
+        />
       </div>
       <ErrorText>{error}</ErrorText>
       <button className="primary" onClick={review} disabled={!recipient.trim() || !amountStr.trim()}>

@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../session.js";
-import { useBalance, useNockUsd, useTxHistory } from "../hooks.js";
+import { useBalance, useLmsStatefulRemaining, useNockUsd, useTxHistory } from "../hooks.js";
 import { formatNock } from "../../nock/units.js";
 import { nicksToUsd, formatUsd } from "../../market/price.js";
 import { shortMiddle, useCopy } from "../format.js";
@@ -8,6 +8,8 @@ import type { TxRecord, TxStatus } from "../../wallet/history.js";
 import { useSwapsInProgress } from "../swap/useSwapsInProgress.js";
 import { SwapProgressList } from "../swap/SwapProgressList.js";
 import { PlusIcon } from "../components/icons.js";
+import { LmsBudgetWarning } from "../components/LmsBudgetWarning.js";
+import { sigeSpendEnabled } from "../../nock/sige.js";
 
 export function HomeScreen() {
   const { active, accounts, wallet } = useSession();
@@ -17,8 +19,18 @@ export function HomeScreen() {
   const history = useTxHistory(active?.pkh);
   const swaps = useSwapsInProgress(active?.canSign ? active.pkh : undefined);
   const [copied, copy] = useCopy();
+  const lmsRemaining = useLmsStatefulRemaining(
+    wallet,
+    active?.index,
+    Boolean(active?.canSign)
+  );
 
   if (!active) return null;
+
+  const lmsExhausted =
+    sigeSpendEnabled() &&
+    !active.lmsLocked &&
+    lmsRemaining === 0;
 
   return (
     <div className="screen home">
@@ -68,9 +80,7 @@ export function HomeScreen() {
         <button className="addr-chip" onClick={() => copy(active.pkh)} title="Copy address">
           {copied ? "Copied ✓" : shortMiddle(active.pkh, 10, 8)}
         </button>
-        {active.lmsLocked && (
-          <div className="muted">LMS locked — restore/import; PQ spends use SLH-DSA</div>
-        )}
+        <LmsBudgetWarning locked={active.lmsLocked} exhausted={lmsExhausted} />
         {active.watchOnly && <div className="watch-badge">👁 Watch-only</div>}
         {bal.error && <div className="error-text">{bal.error}</div>}
       </div>

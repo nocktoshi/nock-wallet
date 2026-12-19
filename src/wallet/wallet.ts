@@ -31,6 +31,7 @@ import { deriveExtendedKey, derivePqAccount, pkhFromExtendedKey } from "../nock/
 import {
   ensureJournalOnUnlock,
   remainingLeaves,
+  remainingStatefulLeaves,
   writeCreatedJournal,
   writeRestoredJournal,
 } from "./lms-journal.js";
@@ -328,9 +329,20 @@ export class WalletStore {
     return remainingLeaves(slot.acct, slot.idx, slot.height);
   }
 
+  async lmsStatefulRemaining(index: number): Promise<number> {
+    const slot = this.getPqSlot(index);
+    return remainingStatefulLeaves(slot.acct, slot.idx, slot.height);
+  }
+
   isLmsLocked(): boolean {
     const p = this.requirePayload();
     return p.lmsLocked === true || p.origin === "restored";
+  }
+
+  /** True when new PQ spends must use SLH-DSA (restore lock or budget exhausted). */
+  async lmsUsesSlh(index: number): Promise<boolean> {
+    if (this.isLmsLocked()) return true;
+    return (await this.lmsStatefulRemaining(index)) === 0;
   }
 
   async switchAccount(index: number): Promise<void> {

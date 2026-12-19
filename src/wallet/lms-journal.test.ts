@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach } from "vitest";
 import {
+  bytesToHex,
   derivePqSlotFromMnemonic,
   pqkMsg,
 } from "@nockchain/rose-ts";
@@ -11,6 +12,7 @@ import {
   ensureJournalOnUnlock,
   journalLmsLocked,
   remainingLeaves,
+  remainingStatefulLeaves,
   resetJournalLockForTests,
   signLmsPersistBeforeRelease,
   writeCreatedJournal,
@@ -146,4 +148,72 @@ describe("LMS journal", () => {
       signLmsPersistBeforeRelease(slot.lms, 0, slot.idx, pqkMsg(deriveAccount(FIXED, 0).pkh))
     ).rejects.toThrow(/public key/);
   });
+
+  it("starts with the H5 and H10 stateful budgets", async () => {
+    await writeCreatedJournal();
+    expect(await remainingStatefulLeaves(0, 0, 5)).toBe(30);
+    expect(await remainingStatefulLeaves(0, 0, 10)).toBe(1000);
+    expect(await remainingLeaves(0, 0, 5)).toBe(32);
+    expect(await remainingLeaves(0, 0, 10)).toBe(1024);
+  });
+
+  it("stops new H5 LMS signs at 30 and keeps the unused buffer leaves", async () => {
+    await writeCreatedJournal();
+    const slot = derivePqSlotFromMnemonic(FIXED, 0, 0, 5);
+    const msgAt = (i: number) => pqkMsg(deriveAccount(FIXED, i).pkh);
+    for (let i = 0; i < 30; i++) {
+      const signed = await signLmsPersistBeforeRelease(
+        slot.lms,
+        0,
+        slot.idx,
+        msgAt(i)
+      );
+      expect(signed.q).toBe(i);
+    }
+    expect(await remainingStatefulLeaves(0, slot.idx, 5)).toBe(0);
+    expect(await remainingLeaves(0, slot.idx, 5)).toBe(2);
+
+    const retry = await signLmsPersistBeforeRelease(
+      slot.lms,
+      0,
+      slot.idx,
+      msgAt(0)
+    );
+    expect(retry.q).toBe(0);
+
+    await expect(
+      signLmsPersistBeforeRelease(slot.lms, 0, slot.idx, msgAt(30))
+    ).rejects.toThrow(/budget exhausted/);
+  }, 30_000);
+
+  it("refuses a new H10 LMS sign once 1000 leaves are used", async () => {
+    await writeCreatedJournal();
+    const slot = derivePqSlotFromMnemonic(FIXED, 0, 0, 10);
+    await saveLmsJournal({
+      v: 1,
+      origin: "created",
+      lmsLocked: false,
+      slots: {
+        [`0:${slot.idx}:10`]: {
+          acct: 0,
+          idx: slot.idx,
+          height: 10,
+          lmsPkHex: bytesToHex(slot.lms.publicKey),
+          nextQ: 1000,
+          opened: [],
+          memo: {},
+        },
+      },
+    });
+    expect(await remainingStatefulLeaves(0, slot.idx, 10)).toBe(0);
+    expect(await remainingLeaves(0, slot.idx, 10)).toBe(24);
+    await expect(
+      signLmsPersistBeforeRelease(
+        slot.lms,
+        0,
+        slot.idx,
+        pqkMsg(deriveAccount(FIXED, 0).pkh)
+      )
+    ).rejects.toThrow(/budget exhausted/);
+  }, 60_000);
 });

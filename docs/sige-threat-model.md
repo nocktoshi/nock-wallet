@@ -64,6 +64,8 @@ Retry of the same bytes returns the stored signature. After a crash, only the re
 
 Cross-tab signing takes an exclusive Web Lock.
 
+Usable LMS signatures stop at 1000 (H10) or 30 (H5) per account, leaving unused buffer leaves. After that budget, new PQ spends on that account use SLH-DSA. The wallet does not rotate the seed. The UI warns that fees are about 3× higher and that the user should add a new account from the same seed and send the funds there. Restore still issues a new phrase, because LMS state on an imported seed cannot be trusted.
+
 ## Dual stack
 
 Legacy Cheetah `%pkh` notes remain spendable with Schnorr until swept. Swaps stay on Cheetah HTLCs until a PQ HTLC layout is specified. Off-chain `nock_signMessage` stays Cheetah; spend tags are not reused for login.

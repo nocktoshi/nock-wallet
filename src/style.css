@@ -211,6 +211,11 @@ input[type="number"] {
   font-size: 13px;
   margin: 0;
 }
+.warn-text {
+  color: #f0c14b;
+  font-size: 13px;
+  margin: 8px 0 0;
+}
 .link-btn {
   background: none;
   border: none;

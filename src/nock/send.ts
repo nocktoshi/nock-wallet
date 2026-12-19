@@ -3,7 +3,8 @@
  * sign → RpcClient.sendTransaction → poll transactionAccepted.
  *
  * Dual-stack: Cheetah `%pkh` notes stay on Schnorr. After Sige activation,
- * `%2` notes sign with LMS (journaled) or SLH-DSA if LMS is locked.
+ * `%2` notes sign with LMS (journaled) or SLH-DSA if LMS is locked or the
+ * stateful budget is exhausted (H10: 1000, H5: 30).
  */
 import {
   TxBuilder,
@@ -56,6 +57,22 @@ export interface SendInput {
   memo?: string;
   pqSlot?: PqSlot;
   lmsLocked?: boolean;
+  /** Unused LMS signatures still allowed under the stateful budget. */
+  lmsStatefulRemaining?: number;
+}
+
+/**
+ * LMS while the seed is unlocked and the selected inputs fit in the remaining
+ * stateful budget. Otherwise the whole PQ spend uses SLH-DSA.
+ */
+export function choosePqBranch(
+  lmsLocked: boolean | undefined,
+  remaining: number | undefined,
+  inputCount: number
+): "lms" | "slh" {
+  if (lmsLocked) return "slh";
+  if (remaining != null && inputCount > remaining) return "slh";
+  return "lms";
 }
 
 function pkhLock(pkh: Digest): TxLock {
@@ -65,6 +82,58 @@ function pkhLock(pkh: Digest): TxLock {
 function pqLock(slot: PqSlot, branch: "lms" | "slh"): TxLock {
   const built = purePqkLockFromKeys(slot.lms.publicKey, slot.slh.publicKey);
   return { lock: built.lock, lock_sp_index: branch === "lms" ? 0 : 1 };
+}
+
+/** FIPS 205 SLH-DSA-SHA2-128s signature length. */
+const SLH_SIG_LEN = 7856;
+
+/** RFC 8554 LMS-SHA256-M32 / LMOTS W4 signature length. */
+function lmsSigLen(height: number): number {
+  return 4 + 4 + 32 + 32 * 67 + 4 + 32 * height;
+}
+
+/**
+ * Unsigned PQ fee estimates assume an SLH-sized witness. Attach dummy
+ * signatures of the real length so LMS spends pay the smaller LMS fee and
+ * SLH spends pay about 3× that.
+ */
+function pqSignedFee(
+  settings: ReturnType<typeof txEngineSettingsV1BythosDefault>,
+  slot: PqSlot,
+  notes: WalletNote[],
+  branch: "lms" | "slh",
+  recipientLock: LockRoot,
+  amount: bigint,
+  memo?: string
+): Nicks {
+  const probe = new TxBuilder(settings);
+  const lock = pqLock(slot, branch);
+  probe.simpleSpendToLock(
+    notes.map((s) => s.note),
+    notes.map(() => lock),
+    recipientLock,
+    String(amount) as Nicks,
+    null,
+    slot.lockRoot,
+    false,
+    memo ? { memo } : undefined
+  );
+  const sigLen = branch === "lms" ? lmsSigLen(slot.lms.height) : SLH_SIG_LEN;
+  const dummy = "00".repeat(sigLen);
+  const hpk = branch === "lms" ? slot.hLms : slot.hSlh;
+  const pk = bytesToHex(
+    branch === "lms" ? slot.lms.publicKey : slot.slh.publicKey
+  );
+  const alg = branch === "lms" ? "lms-sha" : "slh-sha";
+  for (const sb of probe.allSpends()) {
+    if (!isWitnessSpend(sb.spend)) continue;
+    sb.spend.witness = witnessWithPqkSignature(sb.spend.witness, [
+      hpk,
+      { alg, pk, sig: dummy },
+    ]);
+    sb.spend.tag = 2;
+  }
+  return probe.calcFee();
 }
 
 function selectScheme(notes: WalletNote[], preferPq: boolean): "pkh" | "pqk" {
@@ -89,12 +158,18 @@ export function prepareSend(input: SendInput): PreparedSend {
   const scheme = selectScheme(notes, preferPq);
   const pool = notes.filter((n) => (n.scheme ?? "pkh") === scheme);
   const settings = txEngineSettingsV1BythosDefault();
-  const pqBranch: "lms" | "slh" | undefined =
-    scheme === "pqk" ? (input.lmsLocked ? "slh" : "lms") : undefined;
 
   const selected: WalletNote[] = [];
   for (const n of pool) {
     selected.push(n);
+    const pqBranch: "lms" | "slh" | undefined =
+      scheme === "pqk"
+        ? choosePqBranch(
+            input.lmsLocked,
+            input.lmsStatefulRemaining,
+            selected.length
+          )
+        : undefined;
     try {
       const builder = new TxBuilder(settings);
       if (scheme === "pkh") {
@@ -118,19 +193,32 @@ export function prepareSend(input: SendInput): PreparedSend {
           throw new Error("Sige PQ sends are gated until activation");
         }
         const recipientLock = input.recipientLock ?? input.pqSlot.lockRoot;
-        const lock = pqLock(input.pqSlot, pqBranch ?? "lms");
+        const branch = pqBranch ?? "lms";
+        const lock = pqLock(input.pqSlot, branch);
+        const pqFee =
+          feeOverride != null
+            ? (String(feeOverride) as Nicks)
+            : pqSignedFee(
+                settings,
+                input.pqSlot,
+                selected,
+                branch,
+                recipientLock,
+                amount,
+                memo
+              );
         builder.simpleSpendToLock(
           selected.map((s) => s.note),
           selected.map(() => lock),
           recipientLock,
           String(amount) as Nicks,
-          feeOverride != null ? (String(feeOverride) as Nicks) : null,
+          pqFee,
           input.pqSlot.lockRoot,
           false,
           memo ? { memo } : undefined
         );
       }
-      const fee = BigInt(builder.calcFee());
+      const fee = BigInt(builder.curFee());
       const inputsTotal = selected.reduce((s, x) => s + x.assets, 0n);
       const change = inputsTotal - amount - fee;
       if (change < 0n) continue;

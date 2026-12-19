@@ -39,6 +39,23 @@ export interface LmsJournal {
   slots: Record<string, SlotJournal>;
 }
 
+/**
+ * Usable LMS signatures before new PQ spends switch to SLH-DSA.
+ * Leaves a buffer under the tree size (H5: 32, H10: 1024).
+ */
+export const LMS_STATEFUL_LIMIT: Record<LmsHeight, number> = {
+  5: 30,
+  10: 1000,
+};
+
+export function lmsLeafCount(height: LmsHeight): number {
+  return 1 << height;
+}
+
+export function lmsStatefulLimit(height: LmsHeight): number {
+  return LMS_STATEFUL_LIMIT[height];
+}
+
 const LOCK_NAME = "nock-lms-journal";
 
 let memoryLock: Promise<void> = Promise.resolve();
@@ -129,9 +146,21 @@ export async function remainingLeaves(
 ): Promise<number> {
   const j = await readJournal();
   const slot = j?.slots[slotKey(acct, idx, height)];
-  const total = 1 << height;
+  const total = lmsLeafCount(height);
   if (!slot) return total;
   return Math.max(0, total - slot.nextQ);
+}
+
+/** Unused LMS signatures still allowed before the SLH-DSA fallback. */
+export async function remainingStatefulLeaves(
+  acct: number,
+  idx: number,
+  height: LmsHeight
+): Promise<number> {
+  const j = await readJournal();
+  const slot = j?.slots[slotKey(acct, idx, height)];
+  const used = slot?.nextQ ?? 0;
+  return Math.max(0, lmsStatefulLimit(height) - used);
 }
 
 function bindSlot(
@@ -217,8 +246,9 @@ export async function signLmsPersistBeforeRelease(
       }
     }
 
-    if (slot.nextQ >= nLeaves) {
-      throw new Error("LMS leaves exhausted; rotate or spend with SLH-DSA");
+    const statefulLimit = lmsStatefulLimit(key.height);
+    if (slot.nextQ >= statefulLimit || slot.nextQ >= nLeaves) {
+      throw new Error("LMS stateful budget exhausted; spend with SLH-DSA");
     }
 
     const q = slot.nextQ;

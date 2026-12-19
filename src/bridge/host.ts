@@ -29,6 +29,7 @@ import {
   hashSpendV1SigHash,
   isWitnessSpend,
   pqkMsg,
+  type Digest,
 } from "@nockchain/rose-ts";
 import { signLmsPersistBeforeRelease } from "../wallet/lms-journal.js";
 import { sigeSpendEnabled } from "../nock/sige.js";
@@ -136,6 +137,21 @@ export function attachBridgeHost(host: BridgeHost, win: Window = window): () => 
   return () => win.removeEventListener("message", onMessage);
 }
 
+function pqSpendUsesLms(
+  spend: {
+    witness: {
+      lock_merkle_proof: {
+        spend_condition: { tag: string; hashes?: Digest[] }[];
+      };
+    };
+  },
+  hLms: Digest
+): boolean {
+  return spend.witness.lock_merkle_proof.spend_condition.some(
+    (p) => p.tag === "pqk" && Boolean(p.hashes?.includes(hLms))
+  );
+}
+
 async function signDetected(
   builder: TxBuilder,
   wallet: WalletStore,
@@ -159,11 +175,25 @@ async function signDetected(
     if (!sigeSpendEnabled()) {
       throw new Error("Sige %pqk signing is gated until activation");
     }
-    const slot = wallet.getPqSlot(wallet.getActiveAccount().index);
-    const branch = wallet.isLmsLocked() ? "slh" : "lms";
+    const active = wallet.getActiveAccount();
+    const slot = wallet.getPqSlot(active.index);
+    const remaining = await wallet.lmsStatefulRemaining(active.index);
+    const pqSpends = spends.filter(
+      (sb) =>
+        isWitnessSpend(sb.spend) &&
+        sb.spend.witness.lock_merkle_proof.spend_condition.some((p) => p.tag === "pqk")
+    );
+    const lmsSpends = pqSpends.filter(
+      (sb) => isWitnessSpend(sb.spend) && pqSpendUsesLms(sb.spend, slot.hLms)
+    );
+    if (lmsSpends.length > 0 && (wallet.isLmsLocked() || lmsSpends.length > remaining)) {
+      throw new Error(
+        "LMS stateful budget exhausted; rebuild this transaction with SLH-DSA"
+      );
+    }
     for (const sb of spends) {
       if (!isWitnessSpend(sb.spend)) continue;
-      if (branch === "lms") {
+      if (pqSpendUsesLms(sb.spend, slot.hLms)) {
         const msg = pqkMsg(hashSpendV1SigHash(sb.spend));
         const { q } = await signLmsPersistBeforeRelease(
           slot.lms,

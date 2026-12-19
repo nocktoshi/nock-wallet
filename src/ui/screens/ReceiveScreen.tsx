@@ -3,10 +3,17 @@ import { useSession } from "../session.js";
 import { Qr } from "../components/Qr.js";
 import { CopyButton, Screen } from "../components/primitives.js";
 import { PQ_RECIPIENT_PREFIX, sigeSpendEnabled } from "../../nock/sige.js";
+import { LmsBudgetWarning } from "../components/LmsBudgetWarning.js";
+import { useLmsStatefulRemaining } from "../hooks.js";
 
 export function ReceiveScreen() {
-  const { active } = useSession();
+  const { active, wallet } = useSession();
   const navigate = useNavigate();
+  const lmsRemaining = useLmsStatefulRemaining(
+    wallet,
+    active?.index,
+    Boolean(active?.canSign)
+  );
   if (!active) return null;
 
   const pqOn = sigeSpendEnabled() && Boolean(active.lockRoot);
@@ -36,12 +43,12 @@ export function ReceiveScreen() {
             (`H_act`, noun layout, and RPC support).
           </p>
         )}
-        {active.lmsLocked && (
-          <p className="muted">
-            LMS is locked for this seed. Recovery spends use SLH-DSA and should
-            rotate to a new phrase.
-          </p>
-        )}
+        <LmsBudgetWarning
+          locked={active.lmsLocked}
+          exhausted={
+            sigeSpendEnabled() && !active.lmsLocked && lmsRemaining === 0
+          }
+        />
       </div>
     </Screen>
   );

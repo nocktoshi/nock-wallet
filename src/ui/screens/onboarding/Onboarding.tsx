@@ -65,8 +65,8 @@ export function Onboarding() {
               value={lmsHeight}
               onChange={(e) => setLmsHeight(Number(e.target.value) === 5 ? 5 : 10)}
             >
-              <option value={10}>H10 (1024 leaves, default)</option>
-              <option value={5}>H5 (32 leaves, advanced)</option>
+              <option value={10}>H10 (1000 stateful signs, default)</option>
+              <option value={5}>H5 (30 stateful signs, advanced)</option>
             </select>
           </label>
         </div>

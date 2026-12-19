@@ -9,6 +9,7 @@ import {
   subscribeTxHistory,
   type TxRecord,
 } from "../wallet/history.js";
+import type { WalletStore } from "../wallet/wallet.js";
 
 export interface BalanceState {
   loading: boolean;
@@ -121,4 +122,37 @@ export function useNockUsd(): number | null {
     };
   }, []);
   return price;
+}
+
+/**
+ * Unused LMS signatures still allowed under the stateful budget.
+ * `null` while loading. Fail-closes to 0 so a journal read error uses SLH-DSA.
+ */
+export function useLmsStatefulRemaining(
+  wallet: WalletStore,
+  index: number | undefined,
+  canSign: boolean
+): number | null {
+  const [remaining, setRemaining] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (index == null || !canSign) {
+      setRemaining(null);
+      return;
+    }
+    let alive = true;
+    wallet
+      .lmsStatefulRemaining(index)
+      .then((n) => {
+        if (alive) setRemaining(n);
+      })
+      .catch(() => {
+        if (alive) setRemaining(0);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [wallet, index, canSign]);
+
+  return remaining;
 }
