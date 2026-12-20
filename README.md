@@ -65,10 +65,10 @@ Settings → **Nockchain RPC endpoint** picks between:
 
 | Endpoint | Browser CORS | Notes |
 |---|---|---|
-| `rpc.nockbox.org` | ✅ yes | Works directly from a static deploy — the default. |
-| `rpc.nockchain.net` | ❌ no | Must sit behind a same-origin proxy. |
+| `rpc.nockchain.net` | ✅ yes | Default. Works directly from a static deploy. |
+| `rpc.nockbox.org` | ✅ yes | Alternate endpoint. |
 
-In **dev**, both are routed through the Vite proxy (`/__rpc/<id>`), so either works locally. In **production**, the browser calls the selected endpoint directly: `rpc.nockbox.org` works as-is; to use `rpc.nockchain.net` you must serve the wallet behind a proxy that forwards `/__rpc/nockchain/*` (or the gRPC-web path) to it with CORS — e.g. a Cloudflare Pages Function / Worker.
+In **dev**, both are routed through the Vite proxy (`/__rpc/<id>`). In **production**, the browser calls the selected endpoint directly.
 
 ## Deploy
 
@@ -76,7 +76,7 @@ In **dev**, both are routed through the Vite proxy (`/__rpc/<id>`), so either wo
 npm run build         # → dist/ (static)
 ```
 
-Host `dist/` on any static host (Cloudflare Pages, etc.). Because the wallet is non-custodial and keys live only in the browser, no backend is required when using `rpc.nockbox.org`. The `/connect` route doubles as the dApp-connection popup.
+Host `dist/` on any static host (Cloudflare Pages, etc.). Because the wallet is non-custodial and keys live only in the browser, no backend is required. The `/connect` route doubles as the dApp-connection popup.
 
 ## Connect a dApp / "Sign in with Nock Wallet"
 

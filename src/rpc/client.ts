@@ -11,11 +11,11 @@ export interface RpcPreset {
  * Selectable Nockchain gRPC-web endpoints.
  */
 export const RPC_PRESETS: RpcPreset[] = [
-  { id: "nockbox", label: "rpc.nockbox.org", url: "https://rpc.nockbox.org" },
   { id: "nockchain", label: "rpc.nockchain.net", url: "https://rpc.nockchain.net" },
+  { id: "nockbox", label: "rpc.nockbox.org", url: "https://rpc.nockbox.org" },
 ];
 
-export const DEFAULT_RPC_ID = "nockbox";
+export const DEFAULT_RPC_ID = "nockchain";
 const RPC_KEY = "rose.rpc";
 
 export function getRpcId(): string {
