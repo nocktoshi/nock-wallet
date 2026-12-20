@@ -101,8 +101,10 @@ function Approval({
       const result = await executeBridgeMethod(req.method, req.params, wallet);
       host.approve(req.id, result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
       setBusy(false);
+      host.reject(req.id, message);
     }
   }
 
