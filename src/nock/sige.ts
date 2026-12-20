@@ -14,6 +14,8 @@ export interface SigeGateState {
   enabled: boolean;
 }
 
+const USER_SIGE_KEY = "nock.sige.signing";
+
 export function sigeGates(): SigeGateState {
   const nounLayout = readEnv("VITE_SIGE_NOUN_LAYOUT") === "1";
   const hAct = readEnv("VITE_SIGE_H_ACT");
@@ -27,8 +29,26 @@ export function sigeGates(): SigeGateState {
     rpc,
     testnet,
     mainnet,
-    enabled: testnet || mainnet,
+    enabled: testnet || mainnet || sigeUserEnabled(),
   };
+}
+
+/** Local Settings toggle. Off until the user turns post-quantum signing on. */
+export function sigeUserEnabled(): boolean {
+  try {
+    return localStorage.getItem(USER_SIGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setSigeUserEnabled(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(USER_SIGE_KEY, "1");
+    else localStorage.removeItem(USER_SIGE_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 /** True when this build may show PQ receive addresses and broadcast `%2` spends. */
@@ -38,7 +58,7 @@ export function sigeSpendEnabled(): boolean {
 
 export function sigeBroadcastAllowed(): boolean {
   const g = sigeGates();
-  if (g.testnet) return true;
+  if (g.testnet || sigeUserEnabled()) return true;
   return g.mainnet;
 }
 

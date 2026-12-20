@@ -39,8 +39,8 @@ export function ReceiveScreen() {
           </p>
         ) : (
           <p className="muted">
-            Cheetah address. Post-quantum receive stays hidden until Sige activation
-            (`H_act`, noun layout, and RPC support).
+            Cheetah address. Turn on post-quantum signing in Settings to receive
+            on this account&apos;s Sige lock.
           </p>
         )}
         <LmsBudgetWarning

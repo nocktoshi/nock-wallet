@@ -6,7 +6,11 @@ import { RPC_PRESETS, getRpcId, setRpcId } from "../../rpc/client.js";
 import { isPasskeySupported, enrollPasskey, verifyPasskey } from "../../wallet/passkey.js";
 import { CopyButton, ErrorText, Field, Screen, Spinner } from "../components/primitives.js";
 import { shortMiddle } from "../format.js";
-import { sigeSpendEnabled } from "../../nock/sige.js";
+import {
+  setSigeUserEnabled,
+  sigeSpendEnabled,
+  sigeUserEnabled,
+} from "../../nock/sige.js";
 import { planSweep, sweepLegacyToPq } from "../../nock/migrate.js";
 
 export function SettingsScreen() {
@@ -72,6 +76,9 @@ export function SettingsScreen() {
         <RevealPhraseSection />
 
         <hr className="sep" />
+        <PostQuantumSection />
+
+        <hr className="sep" />
         <SweepSection />
 
         <hr className="sep" />
@@ -86,6 +93,39 @@ export function SettingsScreen() {
         </div>
       </div>
     </Screen>
+  );
+}
+
+function PostQuantumSection() {
+  const [on, setOn] = useState(sigeUserEnabled());
+  const buildOn = sigeSpendEnabled() && !on;
+
+  function toggle(next: boolean) {
+    setSigeUserEnabled(next);
+    setOn(next);
+  }
+
+  return (
+    <div className="stack">
+      <div className="field-label">Post-quantum signing</div>
+      <p className="muted">
+        Off by default. Turn this on to show Sige `%2` receive addresses and to
+        sign post-quantum spends with LMS or SLH-DSA. Mainnet may reject those
+        spends until consensus activation. Cheetah signing stays available.
+      </p>
+      {buildOn ? (
+        <p className="muted">This build already enables post-quantum signing.</p>
+      ) : (
+        <label className="row gap">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          Enable post-quantum signing
+        </label>
+      )}
+    </div>
   );
 }
 
